@@ -49,6 +49,18 @@ export async function ensureBlog20DraftsTable() {
       col: "mailerlite_push_step",
       sql: "ALTER TABLE blog_2_0_drafts ADD COLUMN mailerlite_push_step VARCHAR(500) NULL AFTER mailerlite_push_error",
     },
+    {
+      col: "newsletter_campaign_id",
+      sql: "ALTER TABLE blog_2_0_drafts ADD COLUMN newsletter_campaign_id VARCHAR(64) NULL AFTER mailerlite_push_step",
+    },
+    {
+      col: "newsletter_sent_at",
+      sql: "ALTER TABLE blog_2_0_drafts ADD COLUMN newsletter_sent_at TIMESTAMP NULL AFTER newsletter_campaign_id",
+    },
+    {
+      col: "newsletter_error",
+      sql: "ALTER TABLE blog_2_0_drafts ADD COLUMN newsletter_error TEXT NULL AFTER newsletter_sent_at",
+    },
   ];
   const [cols] = await blogDb.query(
     `SELECT COLUMN_NAME FROM information_schema.COLUMNS
@@ -76,6 +88,9 @@ function mapDraft(row) {
     mailerlite_pushed_at: row.mailerlite_pushed_at || null,
     mailerlite_push_error: row.mailerlite_push_error || null,
     mailerlite_push_step: row.mailerlite_push_step || null,
+    newsletter_campaign_id: row.newsletter_campaign_id || null,
+    newsletter_sent_at: row.newsletter_sent_at || null,
+    newsletter_error: row.newsletter_error || null,
     client_blog_url: null,
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -101,11 +116,31 @@ export async function updateDraftPushStatus(id, patch) {
     sets.push("mailerlite_push_step = ?");
     vals.push(patch.mailerlite_push_step);
   }
+  if (patch.newsletter_campaign_id !== undefined) {
+    sets.push("newsletter_campaign_id = ?");
+    vals.push(patch.newsletter_campaign_id);
+  }
+  if (patch.newsletter_sent_at !== undefined) {
+    sets.push("newsletter_sent_at = ?");
+    vals.push(patch.newsletter_sent_at);
+  }
+  if (patch.newsletter_error !== undefined) {
+    sets.push("newsletter_error = ?");
+    vals.push(patch.newsletter_error);
+  }
   vals.push(id);
   await blogDb.query(
     `UPDATE blog_2_0_drafts SET ${sets.join(", ")} WHERE id = ?`,
     vals,
   );
+}
+
+export async function updateDraftNewsletterStatus(id, patch) {
+  return updateDraftPushStatus(id, {
+    newsletter_campaign_id: patch.newsletter_campaign_id,
+    newsletter_sent_at: patch.newsletter_sent_at,
+    newsletter_error: patch.newsletter_error,
+  });
 }
 
 export async function createDraft(data) {
@@ -221,11 +256,12 @@ export async function listDrafts({ limit = 20 } = {}) {
     `SELECT id, title, slug, excerpt, status, featured_image, author_name,
             mailerlite_push_status, mailerlite_pushed_at, mailerlite_push_error,
             mailerlite_push_step,
+            newsletter_campaign_id, newsletter_sent_at, newsletter_error,
             created_at, updated_at
      FROM blog_2_0_drafts
      ORDER BY created_at DESC
      LIMIT ?`,
     [Number(limit)],
   );
-  return rows;
+  return rows.map(mapDraft);
 }

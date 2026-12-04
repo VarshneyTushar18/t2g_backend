@@ -5,6 +5,7 @@ import path from "path";
 import { chromium } from "playwright";
 import * as settingsModel from "./blog20.model.js";
 import * as draftsModel from "./blog20.drafts.model.js";
+import { maybeSendNewsletterAfterLivePublish } from "./blog20.newsletter.service.js";
 
 const SESSION_DIR = path.join(process.cwd(), "storage", "blog-2.0");
 const SESSION_FILE = path.join(SESSION_DIR, "mailerlite-session.json");
@@ -2569,6 +2570,16 @@ export async function pushDraftToMailerLite(draftId, options = {}) {
           mailerlite_push_error: null,
           mailerlite_push_step: "Push completed",
         });
+
+        if (publishLive) {
+          // Fire-and-forget: never block / fail the site publish on newsletter issues.
+          void maybeSendNewsletterAfterLivePublish(draftId).catch((err) => {
+            console.error(
+              `[blog-2.0] newsletter hook failed for draft #${draftId}:`,
+              err?.message || err,
+            );
+          });
+        }
 
         return { draftId, ...result };
       } catch (err) {

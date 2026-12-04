@@ -303,11 +303,14 @@ export async function getSettings() {
 }
 
 export function getMailerLiteApiKey(row) {
-  const fromDb =
-    row?.mailerlite_enabled && row?.mailerlite_api_key_enc
-      ? decryptSecret(row.mailerlite_api_key_enc)
-      : null;
-  return fromDb || process.env.BLOG_20_MAILERLITE_API_KEY || process.env.MAILERLITE_API_KEY || null;
+  if (row?.mailerlite_api_key_enc) {
+    try {
+      return decryptSecret(row.mailerlite_api_key_enc);
+    } catch {
+      /* fall through to env */
+    }
+  }
+  return process.env.BLOG_20_MAILERLITE_API_KEY || process.env.MAILERLITE_API_KEY || null;
 }
 
 export async function getSettingsWithSecret() {

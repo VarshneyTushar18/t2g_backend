@@ -28,7 +28,7 @@ export async function getOverview(req, res) {
       success: true,
       project: {
         name: settings.project_name,
-        module: "Blog-2.0",
+        module: "MailerLite Blogs",
         client: "Bright CRM / MailerLite",
       },
       settings,
@@ -37,7 +37,16 @@ export async function getOverview(req, res) {
       public_api_base: getPublicApiBase() || null,
       phases: [
         { id: 1, label: "Setup & MailerLite connection", status: checklist.ready_percent >= 50 ? "active" : "pending" },
-        { id: 2, label: "Newsletter draft campaigns", status: "pending" },
+        {
+          id: 2,
+          label: "Newsletter on publish",
+          status:
+            settings.has_mailerlite_api_key &&
+            settings.mailerlite_group_id &&
+            settings.newsletter_send_timing === "on_approve"
+              ? "active"
+              : "pending",
+        },
         {
           id: 3,
           label: "Scheduled automations",
