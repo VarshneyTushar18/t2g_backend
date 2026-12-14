@@ -97,6 +97,7 @@ export async function listWordPressSitePosts(req, res) {
       total_pages: wpResult.total_pages,
       page: wpResult.page,
       per_page: wpResult.per_page,
+      status_filter_note: wpResult.status_filter_note || null,
     });
   } catch (err) {
     console.error("[ecomm-guru] list WP posts failed:", err);

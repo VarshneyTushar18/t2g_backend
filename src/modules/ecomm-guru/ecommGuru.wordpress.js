@@ -129,10 +129,23 @@ export async function listWordPressPosts({
   if (String(search || "").trim()) {
     params.set("search", String(search).trim());
   }
-  if (status && status !== "any") {
-    params.set("status", status);
+  const allowedStatuses = new Set([
+    "publish",
+    "draft",
+    "pending",
+    "future",
+    "private",
+    "trash",
+  ]);
+  if (status && status !== "any" && allowedStatuses.has(status)) {
+    params.append("status", status);
+  } else if (status === "any" || !status) {
+    // WP REST expects repeated ?status=… params, not one comma-separated value.
+    for (const s of allowedStatuses) {
+      params.append("status", s);
+    }
   } else {
-    params.set("status", "publish,draft,pending,future,private,trash");
+    params.append("status", "publish");
   }
 
   const res = await fetch(`${base}/wp-json/wp/v2/posts?${params}`, {
@@ -149,6 +162,52 @@ export async function listWordPressPosts({
     json = null;
   }
   if (!res.ok) {
+    const invalidStatus =
+      res.status === 400 &&
+      /status/i.test(String(json?.message || "")) &&
+      (String(json?.code || "").includes("invalid") ||
+        String(json?.code || "").includes("rest_invalid"));
+    if (invalidStatus && (status === "any" || !status)) {
+    const fallback = new URLSearchParams({
+      per_page: params.get("per_page"),
+      page: params.get("page"),
+      context: "edit",
+      _fields: "id,date,modified,slug,status,link,title",
+      orderby: "date",
+      order: "desc",
+    });
+    if (String(search || "").trim()) {
+      fallback.set("search", String(search).trim());
+    }
+    fallback.append("status", "publish");
+    fallback.append("status", "draft");
+    const res2 = await fetch(`${base}/wp-json/wp/v2/posts?${fallback}`, {
+      headers: {
+        Authorization: authHeader(username, password),
+        Accept: "application/json",
+      },
+    });
+    const text2 = await res2.text();
+    let json2 = null;
+    try {
+      json2 = text2 ? JSON.parse(text2) : [];
+    } catch {
+      json2 = null;
+    }
+    if (!res2.ok) {
+      throw formatWordPressError(res2.status, json2);
+    }
+    const rows2 = Array.isArray(json2) ? json2 : [];
+    return {
+      posts: rows2.map(mapWpListPost),
+      total: Number(res2.headers.get("x-wp-total") || rows2.length),
+      total_pages: Number(res2.headers.get("x-wp-totalpages") || 1),
+      page: Math.max(1, Number(page) || 1),
+      per_page: Number(fallback.get("per_page")),
+      status_filter_note:
+        "WordPress limited status filter — showing published + draft only. Pick a specific status for trash/private.",
+    };
+    }
     throw formatWordPressError(res.status, json);
   }
   const rows = Array.isArray(json) ? json : [];
