@@ -44,16 +44,31 @@ async function wpFetch(path, { method = "GET", body, headers = {} } = {}) {
   }
 
   if (!res.ok) {
-    const msg =
-      json?.message ||
-      json?.code ||
-      `WordPress HTTP ${res.status}`;
-    const err = new Error(msg);
-    err.status = res.status;
-    err.details = json;
+    const err = formatWordPressError(res.status, json);
     throw err;
   }
   return json;
+}
+
+function formatWordPressError(status, json) {
+  const code = json?.code ? String(json.code) : "";
+  let msg =
+    json?.message ||
+    code ||
+    `WordPress HTTP ${status}`;
+  if (status === 403) {
+    if (code === "rest_cannot_delete") {
+      msg +=
+        " The WordPress user for your Application Password must be an Administrator (delete_posts / delete_others_posts).";
+    } else {
+      msg +=
+        " Often caused by REST DELETE being blocked — we retry via POST trash; if it persists, check security plugins or use wp-admin.";
+    }
+  }
+  const err = new Error(msg);
+  err.status = status;
+  err.details = json;
+  return err;
 }
 
 function stripHtmlTitle(html) {
@@ -134,11 +149,7 @@ export async function listWordPressPosts({
     json = null;
   }
   if (!res.ok) {
-    const msg = json?.message || json?.code || `WordPress HTTP ${res.status}`;
-    const err = new Error(msg);
-    err.status = res.status;
-    err.details = json;
-    throw err;
+    throw formatWordPressError(res.status, json);
   }
   const rows = Array.isArray(json) ? json : [];
   return {
@@ -150,6 +161,25 @@ export async function listWordPressPosts({
   };
 }
 
+async function trashWordPressPostById(id) {
+  try {
+    const deleted = await wpFetch(`/wp-json/wp/v2/posts/${id}`, {
+      method: "DELETE",
+    });
+    return { method: "delete", deleted };
+  } catch (err) {
+    if (err.status !== 403 && err.status !== 405 && err.status !== 501) {
+      throw err;
+    }
+    const updated = await wpFetch(`/wp-json/wp/v2/posts/${id}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "trash" }),
+    });
+    return { method: "post_status_trash", deleted: updated };
+  }
+}
+
 /** Trash or permanently delete a post by WordPress post ID (not admin draft id). */
 export async function deleteWordPressPost(wpPostId, { force = false } = {}) {
   const id = Number(wpPostId);
@@ -158,11 +188,38 @@ export async function deleteWordPressPost(wpPostId, { force = false } = {}) {
     err.status = 400;
     throw err;
   }
-  const query = force ? "?force=true" : "";
-  const deleted = await wpFetch(`/wp-json/wp/v2/posts/${id}${query}`, {
-    method: "DELETE",
-  });
-  return { ok: true, wp_post_id: id, force: Boolean(force), deleted };
+
+  if (!force) {
+    const out = await trashWordPressPostById(id);
+    return {
+      ok: true,
+      wp_post_id: id,
+      force: false,
+      ...out,
+    };
+  }
+
+  try {
+    const deleted = await wpFetch(`/wp-json/wp/v2/posts/${id}?force=true`, {
+      method: "DELETE",
+    });
+    return { ok: true, wp_post_id: id, force: true, method: "delete_force", deleted };
+  } catch (err) {
+    if (err.status !== 403 && err.status !== 405) {
+      throw err;
+    }
+    await trashWordPressPostById(id);
+    const deleted = await wpFetch(`/wp-json/wp/v2/posts/${id}?force=true`, {
+      method: "DELETE",
+    });
+    return {
+      ok: true,
+      wp_post_id: id,
+      force: true,
+      method: "trash_then_delete_force",
+      deleted,
+    };
+  }
 }
 
 export async function testWordPressConnection(overrides = {}) {
@@ -180,7 +237,7 @@ export async function testWordPressConnection(overrides = {}) {
     return { ok: false, message: "Username and Application Password required" };
   }
 
-  const res = await fetch(`${base}/wp-json/wp/v2/users/me`, {
+  const res = await fetch(`${base}/wp-json/wp/v2/users/me?context=edit`, {
     headers: {
       Authorization: authHeader(username, password),
       Accept: "application/json",
@@ -190,10 +247,22 @@ export async function testWordPressConnection(overrides = {}) {
   if (!res.ok) {
     return { ok: false, message: data.message || `HTTP ${res.status}` };
   }
+  const roles = Array.isArray(data.roles) ? data.roles : [];
+  const canDelete =
+    data.capabilities?.delete_posts ||
+    data.capabilities?.delete_others_posts ||
+    roles.includes("administrator");
+  let message = `Connected as ${data.name || data.slug || username}`;
+  if (roles.length) message += ` (${roles.join(", ")})`;
+  if (!canDelete) {
+    message +=
+      " — warning: this account may not delete posts via REST; use an Administrator for Trash/Delete in Site posts.";
+  }
   return {
     ok: true,
-    message: `Connected as ${data.name || data.slug || username}`,
-    user: { id: data.id, name: data.name, slug: data.slug },
+    message,
+    user: { id: data.id, name: data.name, slug: data.slug, roles },
+    can_delete_posts: Boolean(canDelete),
   };
 }
 
