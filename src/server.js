@@ -6,6 +6,7 @@ import { ensureBlogTables } from "./modules/blog/blog.setup.js";
 import { ensureBlogAgentTables } from "./modules/agents/blog/blogAgent.setup.js";
 import { ensureAgentAutomationsTables } from "./modules/agents/automations/agentAutomations.setup.js";
 import { ensureBlog20Ready } from "./modules/blog-2.0/blog20.setup.js";
+import { ensureEcommGuruReady } from "./modules/ecomm-guru/ecommGuru.setup.js";
 import { ensureAiIntegrationsTable } from "./modules/agents/ai-integrations/aiIntegrations.model.js";
 import { refreshConfiguredFlag } from "./modules/agents/lib/openai.js";
 import { startPendingProcessor } from "./modules/elevenlabs/fallback/elevenlabs.fallback.service.js";
@@ -38,6 +39,9 @@ testBlogDBConnection().then((ok) => {
     ensureAgentAutomationsTables();
     ensureBlog20Ready().catch((err) => {
       console.error("[blog-2.0] setup failed:", err.message);
+    });
+    ensureEcommGuruReady().catch((err) => {
+      console.error("[ecomm-guru] setup failed:", err.message);
     });
   }
 });

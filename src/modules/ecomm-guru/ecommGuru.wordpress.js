@@ -1,0 +1,192 @@
+import * as settingsModel from "./ecommGuru.model.js";
+import * as draftsModel from "./ecommGuru.drafts.model.js";
+
+function normalizeBase(url) {
+  return String(url || "")
+    .trim()
+    .replace(/\/$/, "");
+}
+
+function authHeader(username, appPassword) {
+  const raw = `${String(username || "").trim()}:${String(appPassword || "").replace(/\s+/g, "")}`;
+  return `Basic ${Buffer.from(raw, "utf8").toString("base64")}`;
+}
+
+async function wpFetch(path, { method = "GET", body, headers = {} } = {}) {
+  const full = await settingsModel.getSettingsWithSecret();
+  const base = normalizeBase(full.site_url || "https://www.ecomm-guru.in");
+  const username = full.wp_username;
+  const password = full.wp_app_password;
+  if (!username || !password) {
+    const err = new Error(
+      "WordPress credentials missing. Set username and Application Password in E-comm Guru Blogs → WordPress.",
+    );
+    err.status = 400;
+    throw err;
+  }
+
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers: {
+      Authorization: authHeader(username, password),
+      Accept: "application/json",
+      ...headers,
+    },
+    body,
+  });
+
+  const text = await res.text();
+  let json = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    json = { raw: text.slice(0, 500) };
+  }
+
+  if (!res.ok) {
+    const msg =
+      json?.message ||
+      json?.code ||
+      `WordPress HTTP ${res.status}`;
+    const err = new Error(msg);
+    err.status = res.status;
+    err.details = json;
+    throw err;
+  }
+  return json;
+}
+
+export async function testWordPressConnection(overrides = {}) {
+  const full = await settingsModel.getSettingsWithSecret();
+  const username =
+    String(overrides.wp_username || "").trim() || full.wp_username;
+  const password =
+    String(overrides.wp_app_password || "").replace(/\s+/g, "") ||
+    full.wp_app_password;
+  const base = normalizeBase(
+    overrides.site_url || full.site_url || "https://www.ecomm-guru.in",
+  );
+
+  if (!username || !password) {
+    return { ok: false, message: "Username and Application Password required" };
+  }
+
+  const res = await fetch(`${base}/wp-json/wp/v2/users/me`, {
+    headers: {
+      Authorization: authHeader(username, password),
+      Accept: "application/json",
+    },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return { ok: false, message: data.message || `HTTP ${res.status}` };
+  }
+  return {
+    ok: true,
+    message: `Connected as ${data.name || data.slug || username}`,
+    user: { id: data.id, name: data.name, slug: data.slug },
+  };
+}
+
+async function uploadMediaFromUrl(imageUrl, title) {
+  const url = String(imageUrl || "").trim();
+  if (!url) return null;
+  const media = await wpFetch("/wp-json/wp/v2/media", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      title: title || "Featured image",
+      status: "publish",
+      source_url: url,
+    }),
+  });
+  return media?.id || null;
+}
+
+export async function pushDraftToWordPress(draftId, { publishLive = false } = {}) {
+  const draft = await draftsModel.getDraftById(draftId);
+  if (!draft) {
+    const err = new Error(`Draft ${draftId} not found`);
+    err.status = 404;
+    throw err;
+  }
+
+  const settings = await settingsModel.getSettings();
+  const categoryIds = (settings.default_category_ids || [1]).map(Number).filter(Boolean);
+
+  await draftsModel.updateDraftPushStatus(draftId, {
+    wordpress_push_status: "processing",
+    wordpress_push_step: "Preparing WordPress post",
+    wordpress_push_error: null,
+  });
+
+  try {
+    let featuredMediaId = draft.wp_featured_media_id || null;
+    if (!featuredMediaId && draft.featured_image) {
+      await draftsModel.updateDraftPushStatus(draftId, {
+        wordpress_push_step: "Uploading featured image",
+      });
+      featuredMediaId = await uploadMediaFromUrl(
+        draft.featured_image,
+        draft.title,
+      );
+    }
+
+    const status = publishLive ? "publish" : "draft";
+    const payload = {
+      title: draft.title,
+      content: draft.content,
+      excerpt: draft.excerpt || "",
+      slug: draft.slug,
+      status,
+      categories: categoryIds.length ? categoryIds : [1],
+    };
+    if (featuredMediaId) payload.featured_media = featuredMediaId;
+
+    await draftsModel.updateDraftPushStatus(draftId, {
+      wordpress_push_step: publishLive ? "Publishing live" : "Saving as draft",
+    });
+
+    let post;
+    if (draft.wp_post_id) {
+      post = await wpFetch(`/wp-json/wp/v2/posts/${draft.wp_post_id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    } else {
+      post = await wpFetch("/wp-json/wp/v2/posts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    }
+
+    const liveUrl = post.link || null;
+    await draftsModel.updateDraftAfterPush(draftId, {
+      wp_post_id: post.id,
+      live_url: liveUrl,
+    });
+    await draftsModel.updateDraftPushStatus(draftId, {
+      wordpress_push_status: "pushed",
+      wordpress_pushed_at: new Date(),
+      wordpress_push_error: null,
+      wordpress_push_step: "Done",
+    });
+
+    return {
+      ok: true,
+      published: publishLive,
+      wp_post_id: post.id,
+      live_url: liveUrl,
+      status: post.status,
+    };
+  } catch (err) {
+    await draftsModel.updateDraftPushStatus(draftId, {
+      wordpress_push_status: "failed",
+      wordpress_push_error: String(err.message || err).slice(0, 2000),
+      wordpress_push_step: "Failed",
+    });
+    throw err;
+  }
+}
