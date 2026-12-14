@@ -13,6 +13,7 @@ import { startPendingProcessor } from "./modules/elevenlabs/fallback/elevenlabs.
 import { startLeadsReportScheduler } from "./modules/leads/reports/leadsReport.scheduler.js";
 import { startAgentAutomationsScheduler } from "./modules/agents/automations/agentAutomations.scheduler.js";
 import { startBlog20AutomationsScheduler } from "./modules/blog-2.0/blog20.automation.scheduler.js";
+import { startEcommGuruAutomationsScheduler } from "./modules/ecomm-guru/ecommGuru.automation.scheduler.js";
 import {
   ensureCareerApprovalReady,
   startCareerApprovalScheduler,
@@ -61,5 +62,6 @@ app.listen(PORT, () => {
   startLeadsReportScheduler();
   startAgentAutomationsScheduler();
   startBlog20AutomationsScheduler();
+  startEcommGuruAutomationsScheduler();
   startCareerApprovalScheduler();
 });

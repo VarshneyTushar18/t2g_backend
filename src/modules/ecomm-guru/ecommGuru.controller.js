@@ -4,6 +4,8 @@ import {
   testWordPressConnection,
   pushDraftToWordPress,
   removeDraftFromWordPress,
+  listWordPressPosts,
+  deleteWordPressPost,
 } from "./ecommGuru.wordpress.js";
 import { getPublicApiBase } from "../agents/automations/blogApproval.email.js";
 import {
@@ -71,6 +73,61 @@ export async function testWordPress(req, res) {
     res.json({ success: true, ...result });
   } catch (err) {
     res.status(err.status || 500).json({ message: err.message || "WordPress test failed" });
+  }
+}
+
+export async function listWordPressSitePosts(req, res) {
+  try {
+    const page = Number(req.query.page) || 1;
+    const perPage = Number(req.query.per_page) || 20;
+    const status = String(req.query.status || "any").trim() || "any";
+    const search = String(req.query.search || "").trim();
+    const [wpResult, draftLinks] = await Promise.all([
+      listWordPressPosts({ page, perPage, status, search }),
+      draftsModel.mapWpPostIdsToAdminDraftIds(),
+    ]);
+    const posts = wpResult.posts.map((p) => ({
+      ...p,
+      admin_draft_id: draftLinks[p.id] || null,
+    }));
+    res.json({
+      success: true,
+      posts,
+      total: wpResult.total,
+      total_pages: wpResult.total_pages,
+      page: wpResult.page,
+      per_page: wpResult.per_page,
+    });
+  } catch (err) {
+    console.error("[ecomm-guru] list WP posts failed:", err);
+    res.status(err.status || 500).json({
+      message: err.message || "Failed to load WordPress posts",
+    });
+  }
+}
+
+export async function removeWordPressSitePost(req, res) {
+  const wpPostId = Number(req.params.wpPostId);
+  const force = Boolean(req.body?.force_permanent);
+  try {
+    const result = await deleteWordPressPost(wpPostId, { force });
+    const draftId = await draftsModel.findDraftIdByWpPostId(wpPostId);
+    if (draftId) {
+      await draftsModel.clearDraftWordPressLink(draftId);
+    }
+    res.json({
+      success: true,
+      ...result,
+      admin_draft_id: draftId || null,
+      note: force
+        ? "Post permanently deleted on WordPress."
+        : "Post moved to Trash on WordPress.",
+    });
+  } catch (err) {
+    console.error("[ecomm-guru] delete WP post failed:", err);
+    res.status(err.status || 500).json({
+      message: err.message || "Failed to delete WordPress post",
+    });
   }
 }
 

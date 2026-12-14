@@ -69,7 +69,7 @@ function isConfirmOrWriteCommand(message) {
 function hasBlogBrief(message) {
   const text = String(message || "").trim();
   if (text.length < 35) return false;
-  return /\b(write|blog|draft|topic|title|about|crm|keyword|audience|seo)\b/i.test(text);
+  return /\b(write|blog|draft|topic|title|about|gst|seller|flipkart|amazon|ecommerce|keyword|audience|seo)\b/i.test(text);
 }
 
 function shouldWriteNow(message) {
@@ -82,7 +82,7 @@ function augmentMessageForAgent(message) {
     return `${text}\n\n[Write NOW: User confirmed. Call create_ecomm_guru_blog_draft immediately with the full HTML blog from this conversation. Do not ask questions.]`;
   }
   if (hasBlogBrief(text)) {
-    return `${text}\n\n[Write-first: Produce a complete Ecommerce Guru blog post matching existing articles on the client WordPress /blog page (800–1200 words, H2 sections, construction CRM angle). Call create_ecomm_guru_blog_draft in this turn. Author "Ecommerce Guru Team".]`;
+    return `${text}\n\n[Write-first: Produce a complete Ecommerce Guru blog for www.ecomm-guru.in (~1000–1800 words, H2 sections, India ecommerce). Call create_ecomm_guru_blog_draft in this turn. Author "Ecommerce Guru Team".]`;
   }
   return text;
 }

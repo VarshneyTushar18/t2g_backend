@@ -318,3 +318,24 @@ export async function listDrafts({ limit = 20 } = {}) {
   );
   return rows.map(mapDraft);
 }
+
+/** @returns {Record<number, number>} wp_post_id → admin draft id */
+export async function mapWpPostIdsToAdminDraftIds() {
+  const [rows] = await blogDb.query(
+    `SELECT id, wp_post_id FROM ecomm_guru_drafts WHERE wp_post_id IS NOT NULL`,
+  );
+  const map = {};
+  for (const row of rows) {
+    const wpId = Number(row.wp_post_id);
+    if (wpId) map[wpId] = Number(row.id);
+  }
+  return map;
+}
+
+export async function findDraftIdByWpPostId(wpPostId) {
+  const [rows] = await blogDb.query(
+    `SELECT id FROM ecomm_guru_drafts WHERE wp_post_id = ? LIMIT 1`,
+    [Number(wpPostId)],
+  );
+  return rows[0]?.id ? Number(rows[0].id) : null;
+}

@@ -56,6 +56,115 @@ async function wpFetch(path, { method = "GET", body, headers = {} } = {}) {
   return json;
 }
 
+function stripHtmlTitle(html) {
+  return String(html || "")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&amp;/g, "&")
+    .replace(/&#039;/g, "'")
+    .replace(/&quot;/g, '"')
+    .trim();
+}
+
+function mapWpListPost(row) {
+  const title = row.title;
+  const rendered =
+    typeof title === "object" && title !== null
+      ? title.rendered
+      : typeof title === "string"
+        ? title
+        : "";
+  return {
+    id: row.id,
+    title: stripHtmlTitle(rendered),
+    slug: row.slug,
+    status: row.status,
+    link: row.link,
+    date: row.date,
+    modified: row.modified,
+  };
+}
+
+/** List posts on the client WordPress site (authenticated REST). */
+export async function listWordPressPosts({
+  page = 1,
+  perPage = 20,
+  status = "any",
+  search = "",
+} = {}) {
+  const full = await settingsModel.getSettingsWithSecret();
+  const base = normalizeBase(full.site_url || "https://www.ecomm-guru.in");
+  const username = full.wp_username;
+  const password = full.wp_app_password;
+  if (!username || !password) {
+    const err = new Error(
+      "WordPress credentials missing. Set username and Application Password in E-comm Guru Blogs → WordPress.",
+    );
+    err.status = 400;
+    throw err;
+  }
+
+  const params = new URLSearchParams({
+    per_page: String(Math.min(100, Math.max(1, Number(perPage) || 20))),
+    page: String(Math.max(1, Number(page) || 1)),
+    context: "edit",
+    _fields: "id,date,modified,slug,status,link,title",
+    orderby: "date",
+    order: "desc",
+  });
+  if (String(search || "").trim()) {
+    params.set("search", String(search).trim());
+  }
+  if (status && status !== "any") {
+    params.set("status", status);
+  } else {
+    params.set("status", "publish,draft,pending,future,private,trash");
+  }
+
+  const res = await fetch(`${base}/wp-json/wp/v2/posts?${params}`, {
+    headers: {
+      Authorization: authHeader(username, password),
+      Accept: "application/json",
+    },
+  });
+  const text = await res.text();
+  let json = null;
+  try {
+    json = text ? JSON.parse(text) : [];
+  } catch {
+    json = null;
+  }
+  if (!res.ok) {
+    const msg = json?.message || json?.code || `WordPress HTTP ${res.status}`;
+    const err = new Error(msg);
+    err.status = res.status;
+    err.details = json;
+    throw err;
+  }
+  const rows = Array.isArray(json) ? json : [];
+  return {
+    posts: rows.map(mapWpListPost),
+    total: Number(res.headers.get("x-wp-total") || rows.length),
+    total_pages: Number(res.headers.get("x-wp-totalpages") || 1),
+    page: Math.max(1, Number(page) || 1),
+    per_page: Number(params.get("per_page")),
+  };
+}
+
+/** Trash or permanently delete a post by WordPress post ID (not admin draft id). */
+export async function deleteWordPressPost(wpPostId, { force = false } = {}) {
+  const id = Number(wpPostId);
+  if (!id) {
+    const err = new Error("Invalid WordPress post id");
+    err.status = 400;
+    throw err;
+  }
+  const query = force ? "?force=true" : "";
+  const deleted = await wpFetch(`/wp-json/wp/v2/posts/${id}${query}`, {
+    method: "DELETE",
+  });
+  return { ok: true, wp_post_id: id, force: Boolean(force), deleted };
+}
+
 export async function testWordPressConnection(overrides = {}) {
   const full = await settingsModel.getSettingsWithSecret();
   const username =

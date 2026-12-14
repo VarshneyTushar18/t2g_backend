@@ -15,6 +15,15 @@ const DEFAULTS = {
   approval_emails: [],
   timezone: "Asia/Kolkata",
   automation_enabled: false,
+  automation_frequency: "weekly",
+  automation_run_days: [1],
+  automation_run_time: "12:00",
+  automation_posts_per_run: 1,
+  automation_topic_source: "auto_research",
+  automation_auto_niche:
+    "India ecommerce, Amazon.in Flipkart Meesho sellers, GST TCS TDS, marketplace fees, catalog SEO, D2C compliance, seller bookkeeping",
+  automation_posts_stagger_seconds: 120,
+  automation_last_run_at: null,
   notes:
     "AI blog agent for www.ecomm-guru.in — approval email then WordPress REST publish.",
 };
@@ -56,6 +65,21 @@ function mapRow(row) {
     approval_emails: parseJsonArray(row.approval_emails, []),
     timezone: row.timezone || DEFAULTS.timezone,
     automation_enabled: Boolean(row.automation_enabled),
+    automation_frequency: row.automation_frequency || DEFAULTS.automation_frequency,
+    automation_run_days: parseJsonArray(row.automation_run_days, DEFAULTS.automation_run_days),
+    automation_run_time: row.automation_run_time || DEFAULTS.automation_run_time,
+    automation_posts_per_run: Math.min(
+      Math.max(Number(row.automation_posts_per_run ?? DEFAULTS.automation_posts_per_run), 1),
+      5,
+    ),
+    automation_topic_source:
+      row.automation_topic_source === "manual" ? "manual" : "auto_research",
+    automation_auto_niche: row.automation_auto_niche || DEFAULTS.automation_auto_niche,
+    automation_posts_stagger_seconds: Math.min(
+      Math.max(Number(row.automation_posts_stagger_seconds ?? 120), 0),
+      900,
+    ),
+    automation_last_run_at: row.automation_last_run_at || null,
     notes: row.notes || "",
     updated_at: row.updated_at || null,
     updated_by: row.updated_by || null,
@@ -83,6 +107,58 @@ export async function ensureEcommGuruTables() {
       updated_by VARCHAR(255) NULL
     )
   `);
+
+  const alters = [
+    {
+      col: "automation_frequency",
+      sql: "ALTER TABLE ecomm_guru_settings ADD COLUMN automation_frequency ENUM('weekly','monthly') NOT NULL DEFAULT 'weekly' AFTER automation_enabled",
+    },
+    {
+      col: "automation_run_days",
+      sql: "ALTER TABLE ecomm_guru_settings ADD COLUMN automation_run_days JSON NULL AFTER automation_frequency",
+    },
+    {
+      col: "automation_run_time",
+      sql: "ALTER TABLE ecomm_guru_settings ADD COLUMN automation_run_time VARCHAR(8) NOT NULL DEFAULT '12:00' AFTER automation_run_days",
+    },
+    {
+      col: "automation_posts_per_run",
+      sql: "ALTER TABLE ecomm_guru_settings ADD COLUMN automation_posts_per_run TINYINT UNSIGNED NOT NULL DEFAULT 1 AFTER automation_run_time",
+    },
+    {
+      col: "automation_topic_source",
+      sql: "ALTER TABLE ecomm_guru_settings ADD COLUMN automation_topic_source ENUM('manual','auto_research') NOT NULL DEFAULT 'auto_research' AFTER automation_posts_per_run",
+    },
+    {
+      col: "automation_auto_niche",
+      sql: "ALTER TABLE ecomm_guru_settings ADD COLUMN automation_auto_niche TEXT NULL AFTER automation_topic_source",
+    },
+    {
+      col: "automation_posts_stagger_seconds",
+      sql: "ALTER TABLE ecomm_guru_settings ADD COLUMN automation_posts_stagger_seconds SMALLINT UNSIGNED NOT NULL DEFAULT 120 AFTER automation_auto_niche",
+    },
+    {
+      col: "automation_last_run_at",
+      sql: "ALTER TABLE ecomm_guru_settings ADD COLUMN automation_last_run_at TIMESTAMP NULL AFTER automation_posts_stagger_seconds",
+    },
+  ];
+  const [cols] = await blogDb.query(
+    `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'ecomm_guru_settings'`,
+  );
+  const existing = new Set(cols.map((c) => c.COLUMN_NAME));
+  for (const { col, sql } of alters) {
+    if (!existing.has(col)) await blogDb.query(sql);
+  }
+
+  try {
+    await blogDb.query(
+      `ALTER TABLE ecomm_guru_settings
+       MODIFY COLUMN automation_frequency ENUM('daily','weekly','monthly') NOT NULL DEFAULT 'weekly'`,
+    );
+  } catch {
+    /* column may already allow daily */
+  }
 
   await blogDb.query(
     `INSERT INTO ecomm_guru_settings (id, project_name, site_url, client_blog_url, notes)
@@ -232,6 +308,93 @@ export function wordpressConfigured(settings) {
   );
 }
 
+export async function upsertAutomationSettings(payload, updatedBy = null) {
+  const current = await getSettings();
+  const runDays =
+    payload.automation_run_days !== undefined
+      ? JSON.stringify(
+          Array.isArray(payload.automation_run_days)
+            ? payload.automation_run_days
+            : [Number(payload.automation_run_days) || 1],
+        )
+      : JSON.stringify(current.automation_run_days || DEFAULTS.automation_run_days);
+
+  const frequency = payload.automation_frequency || current.automation_frequency;
+  const allowedFreq = new Set(["daily", "weekly", "monthly"]);
+  const nextFrequency = allowedFreq.has(frequency) ? frequency : "weekly";
+
+  await blogDb.query(
+    `UPDATE ecomm_guru_settings SET
+      automation_enabled = ?,
+      automation_frequency = ?,
+      automation_run_days = ?,
+      automation_run_time = ?,
+      automation_posts_per_run = ?,
+      automation_topic_source = ?,
+      automation_auto_niche = ?,
+      automation_posts_stagger_seconds = ?,
+      timezone = ?,
+      updated_by = COALESCE(?, updated_by),
+      updated_at = CURRENT_TIMESTAMP
+     WHERE id = 1`,
+    [
+      payload.automation_enabled !== undefined
+        ? payload.automation_enabled
+          ? 1
+          : 0
+        : current.automation_enabled
+          ? 1
+          : 0,
+      nextFrequency,
+      runDays,
+      payload.automation_run_time || current.automation_run_time || DEFAULTS.automation_run_time,
+      Math.min(
+        Math.max(
+          Number(
+            payload.automation_posts_per_run ??
+              current.automation_posts_per_run ??
+              DEFAULTS.automation_posts_per_run,
+          ),
+          1,
+        ),
+        5,
+      ),
+      payload.automation_topic_source !== undefined
+        ? payload.automation_topic_source === "manual"
+          ? "manual"
+          : "auto_research"
+        : current.automation_topic_source === "manual"
+          ? "manual"
+          : "auto_research",
+      payload.automation_auto_niche ??
+        current.automation_auto_niche ??
+        DEFAULTS.automation_auto_niche,
+      Math.min(
+        Math.max(
+          Number(
+            payload.automation_posts_stagger_seconds ??
+              current.automation_posts_stagger_seconds ??
+              120,
+          ),
+          0,
+        ),
+        900,
+      ),
+      payload.timezone || current.timezone || DEFAULTS.timezone,
+      updatedBy,
+    ],
+  );
+
+  return getSettings();
+}
+
+export async function markAutomationLastRun(at = new Date()) {
+  await blogDb.query(
+    `UPDATE ecomm_guru_settings SET automation_last_run_at = ? WHERE id = 1`,
+    [at],
+  );
+}
+
 export function buildSetupChecklist(settings) {
   const items = [
     {
@@ -253,6 +416,11 @@ export function buildSetupChecklist(settings) {
       id: "categories",
       label: "Default category IDs for new posts",
       done: (settings.default_category_ids || []).length > 0,
+    },
+    {
+      id: "automations",
+      label: "Scheduled blog automations (optional)",
+      done: Boolean(settings.automation_enabled),
     },
   ];
   const done = items.filter((i) => i.done).length;

@@ -6,6 +6,7 @@ import {
 import { canPerform } from "../auth/modulePermissions.js";
 import { requireBlogDb } from "../../middleware/requireBlogDb.js";
 import * as controller from "./ecommGuru.controller.js";
+import * as automationController from "./ecommGuru.automation.controller.js";
 
 const router = express.Router();
 const MODULE = "ecomm_guru_blogs";
@@ -55,6 +56,12 @@ router.get("/checklist", ...requireView, controller.getChecklist);
 router.get("/settings", ...requireView, controller.getSettings);
 router.put("/settings", ...requireEdit, controller.updateSettings);
 router.post("/wordpress/test", ...requireEdit, controller.testWordPress);
+router.get("/wordpress/posts", ...requireView, controller.listWordPressSitePosts);
+router.delete(
+  "/wordpress/posts/:wpPostId",
+  ...requireEdit,
+  controller.removeWordPressSitePost,
+);
 
 router.get("/drafts", ...requireView, controller.listDrafts);
 router.post("/drafts/bulk-delete", ...requireEdit, controller.deleteDraftsBulk);
@@ -80,5 +87,29 @@ router.post(
   ...requireEdit,
   controller.testApprovalEmail,
 );
+
+router.get("/automations", ...requireView, automationController.getAutomationState);
+router.put(
+  "/automations/settings",
+  ...requireEdit,
+  automationController.updateAutomationSettings,
+);
+router.post("/automations/topics", ...requireEdit, automationController.createAutomationTopic);
+router.put(
+  "/automations/topics/:id",
+  ...requireEdit,
+  automationController.updateAutomationTopic,
+);
+router.delete(
+  "/automations/topics/:id",
+  ...requireEdit,
+  automationController.deleteAutomationTopic,
+);
+router.post(
+  "/automations/topics/:id/retry",
+  ...requireEdit,
+  automationController.retryAutomationTopic,
+);
+router.post("/automations/run-now", ...requireEdit, automationController.runAutomationNowHandler);
 
 export default router;
