@@ -3,6 +3,11 @@ import {
   getPublicApiBase,
   sendHtmlEmail,
 } from "../agents/automations/blogApproval.email.js";
+import {
+  buildSignedApprovalGoUrl,
+  normalizeApprovalToken,
+  resolveApprovalPayload,
+} from "../agents/automations/approvalSignedLink.js";
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -22,7 +27,7 @@ function truncate(value, max = 280) {
   return `${text.slice(0, max)}…`;
 }
 
-function approvalSecret() {
+export function approvalSecret() {
   return (
     process.env.ECOMM_GURU_APPROVAL_SECRET ||
     process.env.BLOG_APPROVAL_SECRET ||
@@ -42,13 +47,22 @@ export function signEcommGuruApprovalToken(approvalId, action, expiresAt) {
 }
 
 export function verifyEcommGuruApprovalToken(token) {
-  const payload = jwt.verify(String(token || ""), approvalSecret());
+  const payload = jwt.verify(normalizeApprovalToken(token), approvalSecret());
   if (payload?.typ !== "ecommGuru_draft_approval" || !payload?.aid || !payload?.act) {
     const err = new Error("Invalid approval token");
     err.status = 400;
     throw err;
   }
-  return payload;
+  return { aid: String(payload.aid), act: String(payload.act) };
+}
+
+export function resolveEcommGuruApprovalPayload({ token, query } = {}) {
+  return resolveApprovalPayload({
+    query,
+    token,
+    secret: approvalSecret(),
+    expectedTyp: "ecommGuru_draft_approval",
+  });
 }
 
 const SWITCH_TTL_SEC = 180 * 24 * 60 * 60;
@@ -76,7 +90,7 @@ export function verifyEcommGuruAutomationSwitchToken(token) {
 export function buildEcommGuruAutomationSwitchUrls() {
   const base = getPublicApiBase();
   if (!base) return { pauseUrl: null, resumeUrl: null, postUrl: null };
-  const root = `${base}/api/blog-2.0/approvals/go`;
+  const root = `${base}/api/ecomm-guru/approvals/go`;
   const pause = signEcommGuruAutomationSwitchToken("pause");
   const resume = signEcommGuruAutomationSwitchToken("resume");
   return {
@@ -188,25 +202,40 @@ export function buildEcommGuruDecisionUrls(approvalId, expiresAt) {
       missingBase: true,
     };
   }
-  const root = `${base}/api/blog-2.0/approvals/go`;
-  const approveDraft = signEcommGuruApprovalToken(approvalId, "approve_draft", expiresAt);
-  const approvePublish = signEcommGuruApprovalToken(approvalId, "approve_publish", expiresAt);
-  const approveLegacy = signEcommGuruApprovalToken(approvalId, "approve", expiresAt);
-  const revise = signEcommGuruApprovalToken(approvalId, "revise", expiresAt);
-  const reject = signEcommGuruApprovalToken(approvalId, "reject", expiresAt);
-  const preview = signEcommGuruApprovalToken(approvalId, "preview", expiresAt);
-  const approveDraftUrl = `${root}?token=${encodeURIComponent(approveDraft)}`;
-  const approvePublishUrl = `${root}?token=${encodeURIComponent(approvePublish)}`;
+  const root = `${base}/api/ecomm-guru/approvals/go`;
+  const secret = approvalSecret();
   const reviseBase = base.replace(/\/$/, "");
-  const reviseUrl = `${reviseBase}/api/blog-2.0/approvals/revise?token=${encodeURIComponent(revise)}`;
+  const approveDraftUrl = buildSignedApprovalGoUrl(
+    root,
+    approvalId,
+    "approve_draft",
+    expiresAt,
+    secret,
+  );
+  const approvePublishUrl = buildSignedApprovalGoUrl(
+    root,
+    approvalId,
+    "approve_publish",
+    expiresAt,
+    secret,
+  );
+  const reviseUrl = buildSignedApprovalGoUrl(
+    `${reviseBase}/api/ecomm-guru/approvals/revise`,
+    approvalId,
+    "revise",
+    expiresAt,
+    secret,
+  );
+  const rejectUrl = buildSignedApprovalGoUrl(root, approvalId, "reject", expiresAt, secret);
+  const previewUrl = buildSignedApprovalGoUrl(root, approvalId, "preview", expiresAt, secret);
   return {
     approveUrl: approveDraftUrl,
     approveDraftUrl,
     approvePublishUrl,
     reviseUrl,
-    approveLegacyUrl: `${root}?token=${encodeURIComponent(approveLegacy)}`,
-    rejectUrl: `${root}?token=${encodeURIComponent(reject)}`,
-    previewUrl: `${root}?token=${encodeURIComponent(preview)}`,
+    approveLegacyUrl: buildSignedApprovalGoUrl(root, approvalId, "approve", expiresAt, secret),
+    rejectUrl,
+    previewUrl,
     missingBase: false,
   };
 }

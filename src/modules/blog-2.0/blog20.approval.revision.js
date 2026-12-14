@@ -7,7 +7,7 @@ import {
   buildBlog20DecisionUrls,
   renderBlog20DecisionPage,
   sendHtmlEmail,
-  verifyBlog20ApprovalToken,
+  resolveBlog20ApprovalPayload,
 } from "./blog20.approval.email.js";
 
 function escapeHtml(value) {
@@ -18,7 +18,18 @@ function escapeHtml(value) {
     .replace(/"/g, "&quot;");
 }
 
-export function renderBlog20ReviseFormPage({ draft, postUrl, token, expiresAt }) {
+function approvalFormHiddenFields({ token, signed }) {
+  if (signed?.aid && signed?.s) {
+    return `
+      <input type="hidden" name="aid" value="${escapeHtml(signed.aid)}" />
+      <input type="hidden" name="act" value="${escapeHtml(signed.act)}" />
+      <input type="hidden" name="e" value="${escapeHtml(signed.e)}" />
+      <input type="hidden" name="s" value="${escapeHtml(signed.s)}" />`;
+  }
+  return `<input type="hidden" name="token" value="${escapeHtml(token || "")}" />`;
+}
+
+export function renderBlog20ReviseFormPage({ draft, postUrl, token, signed, expiresAt }) {
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -43,7 +54,7 @@ export function renderBlog20ReviseFormPage({ draft, postUrl, token, expiresAt })
     <p class="title">${escapeHtml(draft.title || "")}</p>
     <p class="meta">Draft #${escapeHtml(draft.id)} · Expires ${escapeHtml(new Date(expiresAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }))} IST</p>
     <form method="POST" action="${escapeHtml(postUrl)}">
-      <input type="hidden" name="token" value="${escapeHtml(token)}" />
+      ${approvalFormHiddenFields({ token, signed })}
       <label for="feedback">What should change?</label>
       <textarea id="feedback" name="feedback" required placeholder="e.g. Shorter intro, less jargon, add a section on pricing, change tone to be more casual…"></textarea>
       <button type="submit">Send to AI — generate new version</button>
@@ -145,10 +156,10 @@ function runRevisionInBackground({ approval, draft, feedback, actorEmail }) {
   })();
 }
 
-export async function showBlog20RevisionForm({ token }) {
+export async function showBlog20RevisionForm({ token, query = {} }) {
   let payload;
   try {
-    payload = verifyBlog20ApprovalToken(token);
+    payload = resolveBlog20ApprovalPayload({ token, query });
   } catch {
     return {
       status: 400,
@@ -214,6 +225,16 @@ export async function showBlog20RevisionForm({ token }) {
   const urls = buildBlog20DecisionUrls(approval.id, approval.expires_at);
   const postUrl = urls.reviseUrl?.split("?")[0] || "/api/blog-2.0/approvals/revise";
 
+  const signed =
+    query?.aid && query?.s
+      ? {
+          aid: String(query.aid),
+          act: String(query.act || "revise"),
+          e: String(query.e || ""),
+          s: String(query.s),
+        }
+      : null;
+
   return {
     status: 200,
     html: renderBlog20ReviseFormPage({
@@ -223,15 +244,16 @@ export async function showBlog20RevisionForm({ token }) {
       },
       postUrl,
       token,
+      signed,
       expiresAt: approval.expires_at,
     }),
   };
 }
 
-export async function submitBlog20Revision({ token, feedback, actorEmail = null }) {
+export async function submitBlog20Revision({ token, query = {}, feedback, actorEmail = null }) {
   let payload;
   try {
-    payload = verifyBlog20ApprovalToken(token);
+    payload = resolveBlog20ApprovalPayload({ token, query });
   } catch {
     return {
       status: 400,

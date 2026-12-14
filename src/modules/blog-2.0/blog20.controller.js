@@ -273,13 +273,17 @@ export async function getChecklist(req, res) {
 export async function showBlog20RevisionFormHandler(req, res) {
   try {
     const token = req.query.token || req.body?.token;
-    if (!token) {
+    const hasSigned = req.query.aid && req.query.s;
+    if (!token && !hasSigned) {
       return res
         .status(400)
         .type("html")
         .send("<h1>Missing token</h1><p>Open the link from your email.</p>");
     }
-    const result = await showBlog20RevisionForm({ token });
+    const result = await showBlog20RevisionForm({
+      token,
+      query: req.query,
+    });
     res.status(result.status).type("html").send(result.html);
   } catch (err) {
     console.error("[blog20-approval] revise form failed:", err);
@@ -292,11 +296,13 @@ export async function submitBlog20RevisionHandler(req, res) {
   try {
     const token = req.body?.token || req.query?.token;
     const feedback = req.body?.feedback;
-    if (!token) {
+    const hasSigned = (req.body?.aid || req.query?.aid) && (req.body?.s || req.query?.s);
+    if (!token && !hasSigned) {
       return res.status(400).type("html").send("<h1>Missing token</h1>");
     }
     const result = await submitBlog20Revision({
       token,
+      query: { ...req.query, ...req.body },
       feedback,
       actorEmail: req.body?.email || null,
     });
@@ -311,7 +317,9 @@ export async function submitBlog20RevisionHandler(req, res) {
 export async function goBlog20Approval(req, res) {
   try {
     const token = req.query.token || req.body?.token;
-    if (!token) {
+    const hasSigned =
+      (req.query.aid || req.body?.aid) && (req.query.s || req.body?.s);
+    if (!token && !hasSigned) {
       return res
         .status(400)
         .type("html")
@@ -319,6 +327,10 @@ export async function goBlog20Approval(req, res) {
     }
     const result = await handleBlog20SignedAction({
       token,
+      aid: req.query.aid || req.body?.aid,
+      act: req.query.act || req.body?.act,
+      e: req.query.e || req.body?.e,
+      s: req.query.s || req.body?.s,
       actorEmail: req.query.email || req.body?.email || null,
       method: req.method,
     });

@@ -257,8 +257,17 @@ export async function goEcommGuruApproval(req, res) {
   try {
     const token =
       req.body?.token || req.query?.token || req.query?.Token;
+    const hasSigned =
+      (req.query.aid || req.body?.aid) && (req.query.s || req.body?.s);
+    if (!token && !hasSigned) {
+      return res.status(400).send("<h1>Missing link</h1><p>Open the full link from your email.</p>");
+    }
     const result = await handleEcommGuruSignedAction({
       token,
+      aid: req.query.aid || req.body?.aid,
+      act: req.query.act || req.body?.act,
+      e: req.query.e || req.body?.e,
+      s: req.query.s || req.body?.s,
       actorEmail: req.body?.email || null,
       method: req.method,
     });
@@ -271,8 +280,14 @@ export async function goEcommGuruApproval(req, res) {
 
 export async function showEcommGuruRevisionFormHandler(req, res) {
   try {
+    const token = req.query?.token;
+    const hasSigned = req.query?.aid && req.query?.s;
+    if (!token && !hasSigned) {
+      return res.status(400).send("<h1>Missing link</h1>");
+    }
     const html = await showEcommGuruRevisionForm({
-      token: req.query?.token,
+      token,
+      query: req.query,
     });
     res.status(html.status || 200).send(html.body);
   } catch (err) {
@@ -285,6 +300,7 @@ export async function submitEcommGuruRevisionHandler(req, res) {
   try {
     const html = await submitEcommGuruRevision({
       token: req.body?.token,
+      query: { ...req.query, ...req.body },
       feedback: req.body?.feedback,
     });
     res.status(html.status || 200).send(html.body);

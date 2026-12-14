@@ -14,7 +14,7 @@ import {
   renderBlog20DecisionPage,
   renderBlog20PreviewPage,
   sendHtmlEmail,
-  verifyBlog20ApprovalToken,
+  resolveBlog20ApprovalPayload,
   verifyBlog20AutomationSwitchToken,
 } from "./blog20.approval.email.js";
 
@@ -261,8 +261,16 @@ async function applyBlog20AutomationSwitch({ token, action, method }) {
   };
 }
 
-export async function handleBlog20SignedAction({ token, actorEmail = null, method = "GET" }) {
-  const switchPayload = verifyBlog20AutomationSwitchToken(token);
+export async function handleBlog20SignedAction({
+  token,
+  aid = null,
+  act = null,
+  e = null,
+  s = null,
+  actorEmail = null,
+  method = "GET",
+} = {}) {
+  const switchPayload = token ? verifyBlog20AutomationSwitchToken(token) : null;
   if (switchPayload) {
     return applyBlog20AutomationSwitch({
       token,
@@ -272,9 +280,19 @@ export async function handleBlog20SignedAction({ token, actorEmail = null, metho
   }
 
   let payload;
+  let failMessage = "This approval link is invalid or corrupted.";
   try {
-    payload = verifyBlog20ApprovalToken(token);
-  } catch {
+    payload = resolveBlog20ApprovalPayload({
+      token,
+      query: { aid, act, e, s },
+    });
+  } catch (err) {
+    if (err.code === "EXPIRED") {
+      failMessage = "This approval link has expired. Ask for a new approval email from Admin.";
+    }
+    payload = null;
+  }
+  if (!payload) {
     return {
       ok: false,
       status: 400,
@@ -282,7 +300,7 @@ export async function handleBlog20SignedAction({ token, actorEmail = null, metho
         ok: false,
         decision: null,
         postTitle: null,
-        message: "This approval link is invalid or corrupted.",
+        message: failMessage,
       }),
     };
   }

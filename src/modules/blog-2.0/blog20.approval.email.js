@@ -3,6 +3,11 @@ import {
   getPublicApiBase,
   sendHtmlEmail,
 } from "../agents/automations/blogApproval.email.js";
+import {
+  buildSignedApprovalGoUrl,
+  normalizeApprovalToken,
+  resolveApprovalPayload,
+} from "../agents/automations/approvalSignedLink.js";
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -22,7 +27,7 @@ function truncate(value, max = 280) {
   return `${text.slice(0, max)}…`;
 }
 
-function approvalSecret() {
+export function approvalSecret() {
   return (
     process.env.BLOG_20_APPROVAL_SECRET ||
     process.env.BLOG_APPROVAL_SECRET ||
@@ -42,13 +47,22 @@ export function signBlog20ApprovalToken(approvalId, action, expiresAt) {
 }
 
 export function verifyBlog20ApprovalToken(token) {
-  const payload = jwt.verify(String(token || ""), approvalSecret());
+  const payload = jwt.verify(normalizeApprovalToken(token), approvalSecret());
   if (payload?.typ !== "blog20_draft_approval" || !payload?.aid || !payload?.act) {
     const err = new Error("Invalid approval token");
     err.status = 400;
     throw err;
   }
-  return payload;
+  return { aid: String(payload.aid), act: String(payload.act) };
+}
+
+export function resolveBlog20ApprovalPayload({ token, query } = {}) {
+  return resolveApprovalPayload({
+    query,
+    token,
+    secret: approvalSecret(),
+    expectedTyp: "blog20_draft_approval",
+  });
 }
 
 const SWITCH_TTL_SEC = 180 * 24 * 60 * 60;
@@ -207,24 +221,39 @@ export function buildBlog20DecisionUrls(approvalId, expiresAt) {
     };
   }
   const root = `${base}/api/blog-2.0/approvals/go`;
-  const approveDraft = signBlog20ApprovalToken(approvalId, "approve_draft", expiresAt);
-  const approvePublish = signBlog20ApprovalToken(approvalId, "approve_publish", expiresAt);
-  const approveLegacy = signBlog20ApprovalToken(approvalId, "approve", expiresAt);
-  const revise = signBlog20ApprovalToken(approvalId, "revise", expiresAt);
-  const reject = signBlog20ApprovalToken(approvalId, "reject", expiresAt);
-  const preview = signBlog20ApprovalToken(approvalId, "preview", expiresAt);
-  const approveDraftUrl = `${root}?token=${encodeURIComponent(approveDraft)}`;
-  const approvePublishUrl = `${root}?token=${encodeURIComponent(approvePublish)}`;
+  const secret = approvalSecret();
+  const approveDraftUrl = buildSignedApprovalGoUrl(
+    root,
+    approvalId,
+    "approve_draft",
+    expiresAt,
+    secret,
+  );
+  const approvePublishUrl = buildSignedApprovalGoUrl(
+    root,
+    approvalId,
+    "approve_publish",
+    expiresAt,
+    secret,
+  );
   const reviseBase = base.replace(/\/$/, "");
-  const reviseUrl = `${reviseBase}/api/blog-2.0/approvals/revise?token=${encodeURIComponent(revise)}`;
+  const reviseUrl = buildSignedApprovalGoUrl(
+    `${reviseBase}/api/blog-2.0/approvals/revise`,
+    approvalId,
+    "revise",
+    expiresAt,
+    secret,
+  );
+  const rejectUrl = buildSignedApprovalGoUrl(root, approvalId, "reject", expiresAt, secret);
+  const previewUrl = buildSignedApprovalGoUrl(root, approvalId, "preview", expiresAt, secret);
   return {
     approveUrl: approveDraftUrl,
     approveDraftUrl,
     approvePublishUrl,
     reviseUrl,
-    approveLegacyUrl: `${root}?token=${encodeURIComponent(approveLegacy)}`,
-    rejectUrl: `${root}?token=${encodeURIComponent(reject)}`,
-    previewUrl: `${root}?token=${encodeURIComponent(preview)}`,
+    approveLegacyUrl: buildSignedApprovalGoUrl(root, approvalId, "approve", expiresAt, secret),
+    rejectUrl,
+    previewUrl,
     missingBase: false,
   };
 }

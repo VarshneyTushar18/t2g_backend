@@ -7,7 +7,7 @@ import {
   buildEcommGuruDecisionUrls,
   renderEcommGuruDecisionPage,
   sendHtmlEmail,
-  verifyEcommGuruApprovalToken,
+  resolveEcommGuruApprovalPayload,
 } from "./ecommGuru.approval.email.js";
 
 function escapeHtml(value) {
@@ -18,7 +18,18 @@ function escapeHtml(value) {
     .replace(/"/g, "&quot;");
 }
 
-export function renderEcommGuruReviseFormPage({ draft, postUrl, token, expiresAt }) {
+function approvalFormHiddenFields({ token, signed }) {
+  if (signed?.aid && signed?.s) {
+    return `
+      <input type="hidden" name="aid" value="${escapeHtml(signed.aid)}" />
+      <input type="hidden" name="act" value="${escapeHtml(signed.act)}" />
+      <input type="hidden" name="e" value="${escapeHtml(signed.e)}" />
+      <input type="hidden" name="s" value="${escapeHtml(signed.s)}" />`;
+  }
+  return `<input type="hidden" name="token" value="${escapeHtml(token || "")}" />`;
+}
+
+export function renderEcommGuruReviseFormPage({ draft, postUrl, token, signed, expiresAt }) {
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -43,7 +54,7 @@ export function renderEcommGuruReviseFormPage({ draft, postUrl, token, expiresAt
     <p class="title">${escapeHtml(draft.title || "")}</p>
     <p class="meta">Draft #${escapeHtml(draft.id)} · Expires ${escapeHtml(new Date(expiresAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }))} IST</p>
     <form method="POST" action="${escapeHtml(postUrl)}">
-      <input type="hidden" name="token" value="${escapeHtml(token)}" />
+      ${approvalFormHiddenFields({ token, signed })}
       <label for="feedback">What should change?</label>
       <textarea id="feedback" name="feedback" required placeholder="e.g. Shorter intro, less jargon, add a section on pricing, change tone to be more casual…"></textarea>
       <button type="submit">Send to AI — generate new version</button>
@@ -145,14 +156,14 @@ function runRevisionInBackground({ approval, draft, feedback, actorEmail }) {
   })();
 }
 
-export async function showEcommGuruRevisionForm({ token }) {
+export async function showEcommGuruRevisionForm({ token, query = {} }) {
   let payload;
   try {
-    payload = verifyEcommGuruApprovalToken(token);
+    payload = resolveEcommGuruApprovalPayload({ token, query });
   } catch {
     return {
       status: 400,
-      html: renderEcommGuruDecisionPage({
+      body: renderEcommGuruDecisionPage({
         ok: false,
         decision: null,
         postTitle: null,
@@ -164,7 +175,7 @@ export async function showEcommGuruRevisionForm({ token }) {
   if (payload.act !== "revise") {
     return {
       status: 400,
-      html: renderEcommGuruDecisionPage({
+      body: renderEcommGuruDecisionPage({
         ok: false,
         decision: null,
         postTitle: null,
@@ -177,7 +188,7 @@ export async function showEcommGuruRevisionForm({ token }) {
   if (!approval) {
     return {
       status: 404,
-      html: renderEcommGuruDecisionPage({
+      body: renderEcommGuruDecisionPage({
         ok: false,
         decision: null,
         postTitle: null,
@@ -189,7 +200,7 @@ export async function showEcommGuruRevisionForm({ token }) {
   if (approval.decision !== "pending") {
     return {
       status: 409,
-      html: renderEcommGuruDecisionPage({
+      body: renderEcommGuruDecisionPage({
         ok: false,
         decision: approval.decision,
         postTitle: approval.title,
@@ -202,7 +213,7 @@ export async function showEcommGuruRevisionForm({ token }) {
     await approvalModel.markDecision(approval.id, "expired", null);
     return {
       status: 410,
-      html: renderEcommGuruDecisionPage({
+      body: renderEcommGuruDecisionPage({
         ok: false,
         decision: "expired",
         postTitle: approval.title,
@@ -214,28 +225,39 @@ export async function showEcommGuruRevisionForm({ token }) {
   const urls = buildEcommGuruDecisionUrls(approval.id, approval.expires_at);
   const postUrl = urls.reviseUrl?.split("?")[0] || "/api/ecomm-guru/approvals/revise";
 
+  const signed =
+    query?.aid && query?.s
+      ? {
+          aid: String(query.aid),
+          act: String(query.act || "revise"),
+          e: String(query.e || ""),
+          s: String(query.s),
+        }
+      : null;
+
   return {
     status: 200,
-    html: renderEcommGuruReviseFormPage({
+    body: renderEcommGuruReviseFormPage({
       draft: {
         id: approval.draft_id,
         title: approval.title,
       },
       postUrl,
       token,
+      signed,
       expiresAt: approval.expires_at,
     }),
   };
 }
 
-export async function submitEcommGuruRevision({ token, feedback, actorEmail = null }) {
+export async function submitEcommGuruRevision({ token, query = {}, feedback, actorEmail = null }) {
   let payload;
   try {
-    payload = verifyEcommGuruApprovalToken(token);
+    payload = resolveEcommGuruApprovalPayload({ token, query });
   } catch {
     return {
       status: 400,
-      html: renderEcommGuruDecisionPage({
+      body: renderEcommGuruDecisionPage({
         ok: false,
         decision: null,
         postTitle: null,
@@ -247,7 +269,7 @@ export async function submitEcommGuruRevision({ token, feedback, actorEmail = nu
   if (payload.act !== "revise") {
     return {
       status: 400,
-      html: renderEcommGuruDecisionPage({
+      body: renderEcommGuruDecisionPage({
         ok: false,
         decision: null,
         postTitle: null,
@@ -260,7 +282,7 @@ export async function submitEcommGuruRevision({ token, feedback, actorEmail = nu
   if (trimmedFeedback.length < 8) {
     return {
       status: 400,
-      html: renderEcommGuruDecisionPage({
+      body: renderEcommGuruDecisionPage({
         ok: false,
         decision: null,
         postTitle: null,
@@ -273,7 +295,7 @@ export async function submitEcommGuruRevision({ token, feedback, actorEmail = nu
   if (!approval || approval.decision !== "pending") {
     return {
       status: 409,
-      html: renderEcommGuruDecisionPage({
+      body: renderEcommGuruDecisionPage({
         ok: false,
         decision: approval?.decision || null,
         postTitle: approval?.title || null,
@@ -286,7 +308,7 @@ export async function submitEcommGuruRevision({ token, feedback, actorEmail = nu
   if (!draft) {
     return {
       status: 404,
-      html: renderEcommGuruDecisionPage({
+      body: renderEcommGuruDecisionPage({
         ok: false,
         decision: null,
         postTitle: approval.title,
@@ -304,7 +326,7 @@ export async function submitEcommGuruRevision({ token, feedback, actorEmail = nu
   if (!updated || updated.decision !== "rejected") {
     return {
       status: 409,
-      html: renderEcommGuruDecisionPage({
+      body: renderEcommGuruDecisionPage({
         ok: false,
         decision: updated?.decision || null,
         postTitle: approval.title,
@@ -328,7 +350,7 @@ export async function submitEcommGuruRevision({ token, feedback, actorEmail = nu
 
   return {
     status: 200,
-    html: renderEcommGuruDecisionPage({
+    body: renderEcommGuruDecisionPage({
       ok: true,
       decision: "revision_requested",
       postTitle: approval.title,

@@ -15,7 +15,7 @@ import {
   renderEcommGuruDecisionPage,
   renderEcommGuruPreviewPage,
   sendHtmlEmail,
-  verifyEcommGuruApprovalToken,
+  resolveEcommGuruApprovalPayload,
   verifyEcommGuruAutomationSwitchToken,
 } from "./ecommGuru.approval.email.js";
 
@@ -262,8 +262,16 @@ async function applyEcommGuruAutomationSwitch({ token, action, method }) {
   };
 }
 
-export async function handleEcommGuruSignedAction({ token, actorEmail = null, method = "GET" }) {
-  const switchPayload = verifyEcommGuruAutomationSwitchToken(token);
+export async function handleEcommGuruSignedAction({
+  token,
+  aid = null,
+  act = null,
+  e = null,
+  s = null,
+  actorEmail = null,
+  method = "GET",
+} = {}) {
+  const switchPayload = token ? verifyEcommGuruAutomationSwitchToken(token) : null;
   if (switchPayload) {
     return applyEcommGuruAutomationSwitch({
       token,
@@ -273,9 +281,19 @@ export async function handleEcommGuruSignedAction({ token, actorEmail = null, me
   }
 
   let payload;
+  let failMessage = "This approval link is invalid or corrupted.";
   try {
-    payload = verifyEcommGuruApprovalToken(token);
-  } catch {
+    payload = resolveEcommGuruApprovalPayload({
+      token,
+      query: { aid, act, e, s },
+    });
+  } catch (err) {
+    if (err.code === "EXPIRED") {
+      failMessage = "This approval link has expired. Ask for a new approval email from Admin.";
+    }
+    payload = null;
+  }
+  if (!payload) {
     return {
       ok: false,
       status: 400,
@@ -283,7 +301,7 @@ export async function handleEcommGuruSignedAction({ token, actorEmail = null, me
         ok: false,
         decision: null,
         postTitle: null,
-        message: "This approval link is invalid or corrupted.",
+        message: failMessage,
       }),
     };
   }
