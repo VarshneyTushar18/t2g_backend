@@ -109,9 +109,10 @@ export async function listWordPressSitePosts(req, res) {
 
 export async function removeWordPressSitePost(req, res) {
   const wpPostId = Number(req.params.wpPostId);
-  const force = Boolean(req.body?.force_permanent);
+  const purge = Boolean(req.body?.purge_from_site);
+  const force = Boolean(req.body?.force_permanent) || purge;
   try {
-    const result = await deleteWordPressPost(wpPostId, { force });
+    const result = await deleteWordPressPost(wpPostId, { force, purge });
     const draftId = await draftsModel.findDraftIdByWpPostId(wpPostId);
     if (draftId) {
       await draftsModel.clearDraftWordPressLink(draftId);
@@ -120,9 +121,11 @@ export async function removeWordPressSitePost(req, res) {
       success: true,
       ...result,
       admin_draft_id: draftId || null,
-      note: force
-        ? "Post permanently deleted on WordPress."
-        : "Post moved to Trash on WordPress.",
+      note: purge
+        ? "Post removed from the site (trashed then permanently deleted)."
+        : force
+          ? "Post permanently deleted on WordPress."
+          : "Post moved to Trash on WordPress. Use Status → Trash to find it, or Delete from site to remove in one step.",
     });
   } catch (err) {
     console.error("[ecomm-guru] delete WP post failed:", err);

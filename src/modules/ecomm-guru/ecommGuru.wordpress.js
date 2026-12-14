@@ -220,32 +220,82 @@ export async function listWordPressPosts({
   };
 }
 
-async function trashWordPressPostById(id) {
+async function fetchWordPressPostStatus(id) {
   try {
-    const deleted = await wpFetch(`/wp-json/wp/v2/posts/${id}`, {
-      method: "DELETE",
-    });
-    return { method: "delete", deleted };
-  } catch (err) {
-    if (err.status !== 403 && err.status !== 405 && err.status !== 501) {
-      throw err;
-    }
-    const updated = await wpFetch(`/wp-json/wp/v2/posts/${id}`, {
+    const row = await wpFetch(
+      `/wp-json/wp/v2/posts/${id}?context=edit&_fields=status`,
+    );
+    return row?.status || null;
+  } catch {
+    return null;
+  }
+}
+
+async function trashWordPressPostById(id) {
+  const postTrash = () =>
+    wpFetch(`/wp-json/wp/v2/posts/${id}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status: "trash" }),
     });
+  const deleteToTrash = () =>
+    wpFetch(`/wp-json/wp/v2/posts/${id}`, { method: "DELETE" });
+
+  try {
+    const updated = await postTrash();
     return { method: "post_status_trash", deleted: updated };
+  } catch (err1) {
+    const retryable =
+      err1.status === 400 || err1.status === 403 || err1.status === 405 || err1.status === 501;
+    if (!retryable) throw err1;
+    try {
+      const deleted = await deleteToTrash();
+      return { method: "delete", deleted };
+    } catch (err2) {
+      const err = formatWordPressError(err2.status, err2.details);
+      err.message = `Could not move post to Trash. ${err.message}`;
+      throw err;
+    }
+  }
+}
+
+async function forceDeleteWordPressPostById(id) {
+  try {
+    const deleted = await wpFetch(`/wp-json/wp/v2/posts/${id}?force=true`, {
+      method: "DELETE",
+    });
+    return { method: "delete_force", deleted };
+  } catch (err) {
+    const err2 = formatWordPressError(err.status, err.details);
+    err2.message = `Permanent delete failed. ${err2.message}`;
+    throw err2;
   }
 }
 
 /** Trash or permanently delete a post by WordPress post ID (not admin draft id). */
-export async function deleteWordPressPost(wpPostId, { force = false } = {}) {
+export async function deleteWordPressPost(wpPostId, { force = false, purge = false } = {}) {
   const id = Number(wpPostId);
   if (!id) {
     const err = new Error("Invalid WordPress post id");
     err.status = 400;
     throw err;
+  }
+
+  if (purge) {
+    const status = await fetchWordPressPostStatus(id);
+    if (status && status !== "trash") {
+      await trashWordPressPostById(id);
+    } else if (!status) {
+      await trashWordPressPostById(id);
+    }
+    const out = await forceDeleteWordPressPostById(id);
+    return {
+      ok: true,
+      wp_post_id: id,
+      force: true,
+      purged: true,
+      ...out,
+    };
   }
 
   if (!force) {
@@ -258,27 +308,12 @@ export async function deleteWordPressPost(wpPostId, { force = false } = {}) {
     };
   }
 
-  try {
-    const deleted = await wpFetch(`/wp-json/wp/v2/posts/${id}?force=true`, {
-      method: "DELETE",
-    });
-    return { ok: true, wp_post_id: id, force: true, method: "delete_force", deleted };
-  } catch (err) {
-    if (err.status !== 403 && err.status !== 405) {
-      throw err;
-    }
+  const status = await fetchWordPressPostStatus(id);
+  if (status && status !== "trash") {
     await trashWordPressPostById(id);
-    const deleted = await wpFetch(`/wp-json/wp/v2/posts/${id}?force=true`, {
-      method: "DELETE",
-    });
-    return {
-      ok: true,
-      wp_post_id: id,
-      force: true,
-      method: "trash_then_delete_force",
-      deleted,
-    };
   }
+  const out = await forceDeleteWordPressPostById(id);
+  return { ok: true, wp_post_id: id, force: true, ...out };
 }
 
 export async function testWordPressConnection(overrides = {}) {
