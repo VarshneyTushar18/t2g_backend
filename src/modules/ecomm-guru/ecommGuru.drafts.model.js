@@ -158,6 +158,22 @@ export async function updateDraftNewsletterStatus(id, patch) {
   });
 }
 
+export async function clearDraftWordPressLink(id) {
+  await blogDb.query(
+    `UPDATE ecomm_guru_drafts SET
+       wp_post_id = NULL,
+       wp_featured_media_id = NULL,
+       live_url = NULL,
+       wordpress_push_status = 'idle',
+       wordpress_push_error = NULL,
+       wordpress_push_step = NULL,
+       wordpress_pushed_at = NULL,
+       updated_at = CURRENT_TIMESTAMP
+     WHERE id = ?`,
+    [Number(id)],
+  );
+}
+
 export async function updateDraftAfterPush(id, patch) {
   const sets = ["updated_at = CURRENT_TIMESTAMP"];
   const vals = [];

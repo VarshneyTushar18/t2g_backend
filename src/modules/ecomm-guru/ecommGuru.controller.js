@@ -1,6 +1,10 @@
 import * as model from "./ecommGuru.model.js";
 import * as draftsModel from "./ecommGuru.drafts.model.js";
-import { testWordPressConnection, pushDraftToWordPress } from "./ecommGuru.wordpress.js";
+import {
+  testWordPressConnection,
+  pushDraftToWordPress,
+  removeDraftFromWordPress,
+} from "./ecommGuru.wordpress.js";
 import { getPublicApiBase } from "../agents/automations/blogApproval.email.js";
 import {
   handleEcommGuruSignedAction,
@@ -116,6 +120,30 @@ export async function deleteDraftsBulk(req, res) {
     res.json({ success: true, ...result });
   } catch (err) {
     res.status(500).json({ message: err.message || "Failed to delete drafts" });
+  }
+}
+
+export async function removeDraftFromWordPressSite(req, res) {
+  const draftId = Number(req.params.id);
+  const force = Boolean(req.body?.force_permanent);
+  try {
+    const draft = await draftsModel.getDraftById(draftId);
+    if (!draft) {
+      return res.status(404).json({ message: `Draft ${draftId} not found` });
+    }
+    const result = await removeDraftFromWordPress(draftId, { force });
+    res.json({
+      success: true,
+      ...result,
+      note: force
+        ? "Post permanently deleted on WordPress. Admin draft kept — use Delete to remove from list."
+        : "Post moved to Trash on WordPress. Admin draft kept — link cleared.",
+    });
+  } catch (err) {
+    console.error("[ecomm-guru] remove from WP failed:", err);
+    res.status(err.status || 500).json({
+      message: err.message || "Failed to remove post from WordPress",
+    });
   }
 }
 

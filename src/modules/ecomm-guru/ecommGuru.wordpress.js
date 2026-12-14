@@ -190,3 +190,35 @@ export async function pushDraftToWordPress(draftId, { publishLive = false } = {}
     throw err;
   }
 }
+
+/** Trash or permanently delete the WordPress post linked to an admin draft. */
+export async function removeDraftFromWordPress(draftId, { force = false } = {}) {
+  const draft = await draftsModel.getDraftById(draftId);
+  if (!draft) {
+    const err = new Error(`Draft ${draftId} not found`);
+    err.status = 404;
+    throw err;
+  }
+  const wpPostId = Number(draft.wp_post_id);
+  if (!wpPostId) {
+    const err = new Error(
+      "This draft was never linked to a WordPress post (no wp_post_id). Delete the post in wp-admin if it exists.",
+    );
+    err.status = 400;
+    throw err;
+  }
+
+  const query = force ? "?force=true" : "";
+  const deleted = await wpFetch(`/wp-json/wp/v2/posts/${wpPostId}${query}`, {
+    method: "DELETE",
+  });
+
+  await draftsModel.clearDraftWordPressLink(draftId);
+
+  return {
+    ok: true,
+    wp_post_id: wpPostId,
+    force: Boolean(force),
+    deleted,
+  };
+}

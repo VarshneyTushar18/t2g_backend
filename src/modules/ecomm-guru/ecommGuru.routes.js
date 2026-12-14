@@ -66,6 +66,11 @@ router.post(
   controller.pushDraftToWordPressSite,
 );
 router.post(
+  "/drafts/:id/remove-wordpress",
+  ...requireEdit,
+  controller.removeDraftFromWordPressSite,
+);
+router.post(
   "/drafts/:id/request-approval",
   ...requireEdit,
   controller.requestDraftApproval,
